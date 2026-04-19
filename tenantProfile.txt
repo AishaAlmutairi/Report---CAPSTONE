@@ -1,0 +1,277 @@
+import { useState, useEffect } from 'react';
+import { Home, AlertCircle, CreditCard, ChevronRight, ArrowLeft } from 'lucide-react';
+import { supabase, Contract, Property, Payment } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
+
+interface RentalProperty {
+  contract: Contract;
+  property: Property;
+  latestPayment: Payment | null;
+  nextPaymentDue: Payment | null;
+}
+
+interface TenantProfileProps {
+  onViewPayments: (contractId: string) => void;
+  onBackToDashboard?: () => void;
+}
+
+export default function TenantProfile({ onViewPayments, onBackToDashboard }: TenantProfileProps) {
+  const [rentals, setRentals] = useState<RentalProperty[]>([]);
+  const [loading, setLoading] = useState(true);
+  const { user, userProfile, signOut } = useAuth();
+
+  useEffect(() => {
+    if (user) {
+      fetchRentals();
+    }
+  }, [user]);
+
+  const fetchRentals = async () => {
+    if (!user) return;
+
+    try {
+      const { data: contracts, error: contractsError } = await supabase
+        .from('contracts')
+        .select('*')
+        .eq('tenant_id', user.id)
+        .eq('status', 'active');
+
+      if (contractsError) throw contractsError;
+
+      const rentalsData: RentalProperty[] = [];
+
+      for (const contract of contracts || []) {
+        const [propertyRes, paymentsRes] = await Promise.all([
+          supabase.from('properties').select('*').eq('id', contract.property_id).maybeSingle(),
+          supabase
+            .from('payments')
+            .select('*')
+            .eq('contract_id', contract.id)
+            .order('due_date', { ascending: false }),
+        ]);
+
+        if (propertyRes.error) throw propertyRes.error;
+        if (paymentsRes.error) throw paymentsRes.error;
+
+        const payments = paymentsRes.data || [];
+        const latestPayment = payments.find((p) => p.status === 'paid') || null;
+        const nextPaymentDue = payments.find((p) => p.status !== 'paid') || null;
+
+        if (propertyRes.data) {
+          rentalsData.push({
+            contract,
+            property: propertyRes.data,
+            latestPayment,
+            nextPaymentDue,
+          });
+        }
+      }
+
+      setRentals(rentalsData);
+    } catch (error) {
+      console.error('Error fetching rentals:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const isPaymentOverdue = (payment: Payment | null) => {
+    if (!payment) return false;
+    const today = new Date();
+    const dueDate = new Date(payment.due_date);
+    return today > dueDate && payment.status !== 'paid';
+  };
+
+  const getPaymentStatusColor = (status: string) => {
+    switch (status) {
+      case 'paid':
+        return 'bg-green-100 text-green-700';
+      case 'pending':
+        return 'bg-amber-100 text-amber-700';
+      case 'late':
+        return 'bg-red-100 text-red-700';
+      case 'overdue':
+        return 'bg-red-100 text-red-700';
+      default:
+        return 'bg-slate-100 text-slate-700';
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <header className="bg-white shadow-sm sticky top-0 z-10">
+        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <Home className="w-6 h-6 text-slate-700" />
+            <div>
+              <span className="text-lg font-semibold text-slate-900">My Rentals</span>
+              <p className="text-xs text-slate-500">{userProfile?.username}</p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {onBackToDashboard && (
+              <button
+                onClick={onBackToDashboard}
+                className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors flex items-center gap-2"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                Browse Properties
+              </button>
+            )}
+            <button
+              onClick={signOut}
+              className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="max-w-7xl mx-auto px-4 py-6">
+        {loading ? (
+          <div className="flex justify-center items-center py-12">
+            <div className="text-slate-500">Loading rentals...</div>
+          </div>
+        ) : rentals.length === 0 ? (
+          <div className="bg-white rounded-xl p-8 shadow-sm border border-slate-200 text-center">
+            <Home className="w-12 h-12 text-slate-400 mx-auto mb-4" />
+            <h3 className="text-lg font-semibold text-slate-900 mb-2">No Active Rentals</h3>
+            <p className="text-slate-600">You don't have any active rental contracts yet.</p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {rentals.map((rental) => (
+              <div
+                key={rental.contract.id}
+                className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden hover:shadow-md transition-shadow"
+              >
+                <div className="p-6">
+                  <div className="flex items-start justify-between mb-4">
+                    <div className="flex-1">
+                      <h3 className="text-xl font-semibold text-slate-900 mb-1">
+                        {rental.property.title}
+                      </h3>
+                      <p className="text-slate-600 text-sm">
+                        {rental.property.address}, {rental.property.city}
+                      </p>
+                    </div>
+                    <div className="text-right">
+                      <div className="text-2xl font-bold text-slate-900">
+                        ${rental.contract.monthly_rent.toLocaleString()}
+                      </div>
+                      <div className="text-xs text-slate-500">per month</div>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-4 mb-6 py-4 border-y border-slate-200">
+                    <div>
+                      <div className="text-xs text-slate-500 mb-1">Contract Period</div>
+                      <div className="text-sm font-semibold text-slate-900">
+                        {new Date(rental.contract.start_date).toLocaleDateString()} -
+                        <br />
+                        {new Date(rental.contract.end_date).toLocaleDateString()}
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-500 mb-1">Property Details</div>
+                      <div className="text-sm font-semibold text-slate-900">
+                        {rental.property.bedrooms} bed • {rental.property.bathrooms} bath
+                      </div>
+                    </div>
+                    <div>
+                      <div className="text-xs text-slate-500 mb-1">Rating</div>
+                      <div className="text-sm font-semibold text-slate-900">
+                        {rental.property.rating.toFixed(1)} ⭐
+                      </div>
+                    </div>
+                  </div>
+
+                  {rental.nextPaymentDue && (
+                    <div
+                      className={`rounded-lg p-4 mb-4 flex items-start justify-between ${
+                        isPaymentOverdue(rental.nextPaymentDue)
+                          ? 'bg-red-50 border border-red-200'
+                          : 'bg-amber-50 border border-amber-200'
+                      }`}
+                    >
+                      <div className="flex items-start gap-3">
+                        <AlertCircle
+                          className={`w-5 h-5 flex-shrink-0 mt-0.5 ${
+                            isPaymentOverdue(rental.nextPaymentDue)
+                              ? 'text-red-600'
+                              : 'text-amber-600'
+                          }`}
+                        />
+                        <div>
+                          <div
+                            className={`font-semibold text-sm ${
+                              isPaymentOverdue(rental.nextPaymentDue)
+                                ? 'text-red-900'
+                                : 'text-amber-900'
+                            }`}
+                          >
+                            {isPaymentOverdue(rental.nextPaymentDue)
+                              ? 'Payment Overdue'
+                              : 'Payment Due'}
+                          </div>
+                          <div
+                            className={`text-sm ${
+                              isPaymentOverdue(rental.nextPaymentDue)
+                                ? 'text-red-800'
+                                : 'text-amber-800'
+                            }`}
+                          >
+                            Due: {new Date(rental.nextPaymentDue.due_date).toLocaleDateString()}
+                            <br />
+                            Amount: ${rental.nextPaymentDue.amount.toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                      <button
+                        onClick={() => onViewPayments(rental.contract.id)}
+                        className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white text-sm font-medium rounded-lg transition-colors whitespace-nowrap ml-4"
+                      >
+                        Pay Now
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    <div className="text-xs text-slate-500 font-semibold uppercase">
+                      Payment Status
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <div className="flex-1">
+                        {rental.latestPayment ? (
+                          <div className="flex items-center justify-between">
+                            <span className="text-sm text-slate-600">
+                              Last Payment: {new Date(rental.latestPayment.paid_date!).toLocaleDateString()}
+                            </span>
+                            <span className="text-sm font-semibold text-green-600">
+                              ${rental.latestPayment.amount.toLocaleString()}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-sm text-slate-600">No payments recorded</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  <button
+                    onClick={() => onViewPayments(rental.contract.id)}
+                    className="w-full mt-4 px-4 py-2 border border-slate-300 hover:bg-slate-50 text-slate-700 font-medium rounded-lg transition-colors flex items-center justify-between"
+                  >
+                    <span>View Payment History</span>
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,168 @@
+import { useState, useEffect } from 'react';
+import { Search, MapPin, Star, Filter, Home } from 'lucide-react';
+import { supabase, Property } from '../lib/supabase';
+import { useAuth } from '../contexts/AuthContext';
+
+interface TenantDashboardProps {
+  onPropertySelect: (property: Property) => void;
+  onViewProfile?: () => void;
+}
+
+export default function TenantDashboard({ onPropertySelect, onViewProfile }: TenantDashboardProps) {
+  const [properties, setProperties] = useState<Property[]>([]);
+  const [filteredProperties, setFilteredProperties] = useState<Property[]>([]);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [loading, setLoading] = useState(true);
+  const { signOut } = useAuth();
+
+  useEffect(() => {
+    fetchProperties();
+  }, []);
+
+  useEffect(() => {
+    if (searchTerm) {
+      const filtered = properties.filter(
+        (property) =>
+          property.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          property.city.toLowerCase().includes(searchTerm.toLowerCase()) ||
+          property.address.toLowerCase().includes(searchTerm.toLowerCase())
+      );
+      setFilteredProperties(filtered);
+    } else {
+      setFilteredProperties(properties);
+    }
+  }, [searchTerm, properties]);
+
+  const fetchProperties = async () => {
+    try {
+      const { data, error } = await supabase
+        .from('properties')
+        .select('*')
+        .eq('is_available', true)
+        .order('created_at', { ascending: false });
+
+      if (error) throw error;
+      setProperties(data || []);
+      setFilteredProperties(data || []);
+    } catch (error) {
+      console.error('Error fetching properties:', error);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <header className="bg-white shadow-sm sticky top-0 z-10">
+        <div className="max-w-7xl mx-auto px-4 py-4 flex items-center justify-between">
+          <div className="flex items-center gap-3">
+            <MapPin className="w-6 h-6 text-slate-700" />
+            <span className="text-lg font-semibold text-slate-900">Properties</span>
+          </div>
+          <div className="flex items-center gap-4">
+            <button className="p-2 hover:bg-slate-100 rounded-lg transition-colors">
+              <Filter className="w-5 h-5 text-slate-600" />
+            </button>
+            {onViewProfile && (
+              <button
+                onClick={onViewProfile}
+                className="p-2 hover:bg-slate-100 rounded-lg transition-colors flex items-center gap-2"
+              >
+                <Home className="w-5 h-5 text-slate-600" />
+              </button>
+            )}
+            <button
+              onClick={signOut}
+              className="px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 rounded-lg transition-colors"
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <div className="max-w-7xl mx-auto px-4 py-6">
+        <div className="mb-6">
+          <div className="relative">
+            <Search className="absolute left-4 top-1/2 transform -translate-y-1/2 w-5 h-5 text-slate-400" />
+            <input
+              type="text"
+              placeholder="Search by location, title..."
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              className="w-full pl-12 pr-4 py-3 bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-slate-500 shadow-sm"
+            />
+          </div>
+        </div>
+
+        {loading ? (
+          <div className="flex justify-center items-center py-12">
+            <div className="text-slate-500">Loading properties...</div>
+          </div>
+        ) : filteredProperties.length === 0 ? (
+          <div className="text-center py-12">
+            <p className="text-slate-500">No properties found</p>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 gap-4">
+            {filteredProperties.map((property) => (
+              <div
+                key={property.id}
+                onClick={() => onPropertySelect(property)}
+                className="bg-white rounded-xl shadow-sm hover:shadow-md transition-all cursor-pointer overflow-hidden border border-slate-200"
+              >
+                <div className="flex gap-4 p-4">
+                  <div className="w-24 h-24 bg-slate-200 rounded-lg flex-shrink-0 overflow-hidden">
+                    {property.image_url ? (
+                      <img
+                        src={property.image_url}
+                        alt={property.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center">
+                        <MapPin className="w-8 h-8 text-slate-400" />
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex-1 min-w-0">
+                    <h3 className="font-semibold text-slate-900 mb-1 truncate">
+                      {property.title}
+                    </h3>
+                    <p className="text-sm text-slate-500 mb-2 truncate">
+                      {property.address}, {property.city}
+                    </p>
+                    <div className="flex items-center gap-1 mb-2">
+                      {[...Array(5)].map((_, i) => (
+                        <Star
+                          key={i}
+                          className={`w-4 h-4 ${
+                            i < Math.floor(property.rating)
+                              ? 'fill-amber-400 text-amber-400'
+                              : 'text-slate-300'
+                          }`}
+                        />
+                      ))}
+                      <span className="text-sm text-slate-600 ml-1">
+                        {property.rating.toFixed(1)}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-lg font-bold text-slate-900">
+                        ${property.price.toLocaleString()}/mo
+                      </span>
+                      <span className="text-sm text-slate-500">
+                        {property.bedrooms} bed • {property.bathrooms} bath
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
